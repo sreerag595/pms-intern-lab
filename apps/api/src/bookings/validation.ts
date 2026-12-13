@@ -3,7 +3,7 @@ import { nightsBetween, todayIn } from "@pms/domain"
 import { DomainError } from "../common/domain-error"
 
 export function invalid(path: string, message: string): never {
-  throw new DomainError("validation_error", message, 422, [{path, message}])
+  throw new DomainError("validation_error", message, 422, [{ path, message }])
 }
 
 export function validateStay(checkIn: string, checkOut: string, timezone: string) {

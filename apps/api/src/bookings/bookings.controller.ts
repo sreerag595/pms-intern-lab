@@ -1,6 +1,13 @@
-import { Body, Controller, Get, Inject, Param, Post, Query } from "@nestjs/common"
-import { availabilityQuery, createBookingInput, listBookingsQuery } from "@pms/contracts"
-import { DomainError } from "../common/domain-error"
+import { Body, Headers, HttpCode, Controller, Get, Inject, Param, Post, Query } from "@nestjs/common"
+import {
+  bookingAction,
+  transitionInput,
+  createBlockInput,
+  availabilityQuery,
+  createBookingInput,
+  listBookingsQuery,
+} from "@pms/contracts"
+import { z } from "zod"
 import { AvailabilityService } from "./availability.service"
 import { BookingService } from "./booking.service"
 
@@ -11,28 +18,24 @@ export class BookingsController {
     @Inject(AvailabilityService) private readonly availability: AvailabilityService,
   ) {}
 
-  /**
-   * Seeded defect D2 (TASKS.md, hidden test #9):
-   * the body is parsed for *shape* only. checkOut <= checkIn, past dates,
-   * zero-night stays and the booking horizon are all accepted here and only
-   * fail later inside Postgres — as a 500.
-   */
   @Post("bookings")
-  async create(@Body() body: unknown) {
-    const input = createBookingInput.parse(body)
-    return this.bookings.createBooking(input)
+  create(@Body() body: unknown, @Headers("idempotency-key") key?: string) {
+    return this.bookings.createBooking(createBookingInput.parse(body), key)
   }
 
-  /** Seeded gap (#11–#13): front-desk actions are not implemented. */
   @Post("bookings/:id/:action")
-  async action(@Param("id") _id: string, @Param("action") action: string) {
-    throw new DomainError("not_implemented", `Booking action '${action}' is not implemented yet`, 501)
+  @HttpCode(200)
+  action(@Param("id") id: string, @Param("action") action: string, @Body() body: unknown) {
+    return this.bookings.action(
+      z.string().uuid().parse(id),
+      bookingAction.parse(action),
+      transitionInput.parse(body ?? {}).reason,
+    )
   }
 
-  /** Seeded gap (#15): maintenance blocks cannot be created through the API. */
   @Post("room-blocks")
-  async createBlock(@Body() _body: unknown) {
-    throw new DomainError("not_implemented", "Room blocks are not implemented yet", 501)
+  createBlock(@Body() body: unknown) {
+    return this.bookings.block(createBlockInput.parse(body))
   }
 
   @Get("bookings")

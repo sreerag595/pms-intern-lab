@@ -3,7 +3,8 @@ import { z } from "zod"
 /** ISO calendar date, property-local. Never a timestamp: PMS dates are days. */
 export const isoDate = z
   .string()
-  .date("expected a calendar date in YYYY-MM-DD").refine(value => !value.startsWith("0000-"), "Invalid year")
+  .date("expected a calendar date in YYYY-MM-DD")
+  .refine((value) => !value.startsWith("0000-"), "Invalid year")
 
 export const bookingStatuses = [
   "hold",
