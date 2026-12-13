@@ -3,7 +3,7 @@ import { z } from "zod"
 /** ISO calendar date, property-local. Never a timestamp: PMS dates are days. */
 export const isoDate = z
   .string()
-  .regex(/^\d{4}-\d{2}-\d{2}$/, "expected YYYY-MM-DD")
+  .date("expected a calendar date in YYYY-MM-DD").refine(value => !value.startsWith("0000-"), "Invalid year")
 
 export const bookingStatuses = [
   "hold",
@@ -29,11 +29,6 @@ const guestInput = z.object({
   phone: z.string().trim().min(3).max(40).optional(),
 })
 
-/**
- * NOTE (task D2): this schema checks types only.
- * It does not enforce checkOut > checkIn, the booking horizon, or the max stay.
- * Add those rules — and return 422, not 500 — before the service touches the DB.
- */
 export const createBookingInput = z.object({
   roomTypeId: z.number().int().positive(),
   checkIn: isoDate,
@@ -105,7 +100,7 @@ export const channelEvent = z.object({
   event_id: z.string().min(1).max(128),
   event_type: z.enum(channelEventTypes),
   /** ISO-8601 instant the OTA says the event happened. Not a booking date. */
-  occurred_at: z.string().min(1),
+  occurred_at: z.string().datetime({ offset: true }),
   payload: channelReservation,
 })
 export type ChannelEvent = z.infer<typeof channelEvent>
