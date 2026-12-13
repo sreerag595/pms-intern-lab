@@ -15,50 +15,54 @@ if ! curl -sf -m 3 "$API/health" >/dev/null; then
 fi
 
 TODAY=$(curl -s "$API/health" | python3 -c 'import json,sys; print(json.load(sys.stdin)["propertyToday"])')
-day() { date -d "$TODAY + $1 day" +%F; }
-reseed() { pnpm --silent db:seed >/dev/null 2>&1 || true; }
+day() {
+  python3 -c 'from datetime import date,timedelta
+import sys
+print(date.fromisoformat(sys.argv[1])+timedelta(days=int(sys.argv[2])))' "$TODAY" "$1"
+}
+reseed() { pnpm --silent db:seed >/dev/null; }
 
-post() { # body -> "status<TAB>body"
-  curl -s -m 8 -o /tmp/pms_demo_body -w '%{http_code}' -X POST "$API/api/bookings" \
+post() {
+  curl -sS -m 8 -o /dev/null -w '%{http_code}' -X POST "$API/api/bookings" \
     -H 'content-type: application/json' -d "$1"
-  printf '\t%s' "$(cat /tmp/pms_demo_body)"
 }
 
 echo "today (property-local): $TODAY"
 reseed
 echo
 
-echo "── D1 ── overlaps() is inclusive, so a checkout day still counts as occupied"
+echo "── D1 ── checkout day frees a room"
 echo "GET /api/availability?roomTypeId=3 (SUITE) from $(day 3) to $(day 6)"
 curl -s "$API/api/availability?roomTypeId=3&from=$(day 3)&to=$(day 6)" | python3 -m json.tool
 echo "hand-computed truth: $(day 3)=2, $(day 4)=3, $(day 5)=4  (301 checks out on $(day 4), 303 block ends on $(day 5))"
 echo
 
-echo "── D2 ── the controller validates shape only"
-printf 'inverted dates  -> HTTP %s\n' "$(post "{\"roomTypeId\":1,\"checkIn\":\"$(day 6)\",\"checkOut\":\"$(day 4)\",\"source\":\"walkin\",\"guest\":{\"name\":\"Inverted\"}}" | cut -f1)"
-printf 'expected 422 validation_error, got the above (500 = raw Postgres error leaked)\n'
-printf 'zero-night stay -> HTTP %s\n' "$(post "{\"roomTypeId\":1,\"checkIn\":\"$(day 7)\",\"checkOut\":\"$(day 7)\",\"source\":\"walkin\",\"guest\":{\"name\":\"Zero Night\"}}" | cut -f1)"
-printf 'expected 422, got 201 with a confirmed booking that occupies no night\n'
-echo
+echo "── D2 ── invalid stays should both return 422"
+for dates in "6 4" "7 7"; do
+  read -r start end <<< "$dates"
+  body=$(printf '{"roomTypeId":1,"checkIn":"%s","checkOut":"%s","source":"walkin","guest":{"name":"Demo"}}' "$(day "$start")" "$(day "$end")")
+  printf 'day %s to day %s -> HTTP %s\n' "$start" "$end" "$(post "$body")"
+done
 
-echo "── D3 ── check-then-insert, no transaction"
+echo "── D3 ── concurrent requests"
 reseed
 echo "8 concurrent walk-ins for the same SUITE range ($(day 8) .. $(day 10)) where 3 suites are free"
-rm -rf /tmp/pms_burst && mkdir -p /tmp/pms_burst
+burst=$(mktemp -d)
+trap 'rm -rf "$burst"' EXIT
 for i in $(seq 1 8); do
   (
-    curl -s -m 8 -o "/tmp/pms_burst/body_$i" -w '%{http_code}' -X POST "$API/api/bookings" \
+    curl -s -m 8 -o "$burst/body_$i" -w '%{http_code}' -X POST "$API/api/bookings" \
       -H 'content-type: application/json' \
       -d "{\"roomTypeId\":3,\"checkIn\":\"$(day 8)\",\"checkOut\":\"$(day 10)\",\"source\":\"walkin\",\"guest\":{\"name\":\"Burst $i\"}}" \
-      > "/tmp/pms_burst/code_$i"
+      > "$burst/code_$i"
   ) &
 done
 wait
 for code in 201 409 500; do
-  n=$(grep -lx "$code" /tmp/pms_burst/code_* 2>/dev/null | wc -l || true)
+  n=$(grep -lx "$code" "$burst"/code_* 2>/dev/null | wc -l || true)
   printf '  HTTP %s: %s\n' "$code" "$n"
 done
-printf 'expected: 3x201 and 5x409 sold_out. A 500 means the exclusion constraint fired and nobody mapped it.\n'
+printf 'expected: 3x201 and 5x409 room_unavailable. A 500 means the exclusion constraint fired and nobody mapped it.\n'
 echo
 reseed
 echo "demo data reset."
