@@ -81,39 +81,42 @@ export class BookingService {
     })
   }
   async list(filters: { from?: string; to?: string; status?: string }) {
-    const where = []
-    if (filters.status) where.push(eq(bookings.status, filters.status))
-    if (filters.from && filters.to) {
-      where.push(
-        sql`daterange(${bookings.checkIn}, ${bookings.checkOut}, '[)')
+    if (filters.from && filters.to && filters.from >= filters.to) invalid("to", "End must follow start")
+    return withInventory(this.db, async (tx, p) => {
+      const where = [eq(bookings.propertyId, p.id)]
+      if (filters.status) where.push(eq(bookings.status, filters.status))
+      if (filters.from && filters.to) {
+        where.push(
+          sql`daterange(${bookings.checkIn}, ${bookings.checkOut}, '[)')
             && daterange(${filters.from}, ${filters.to}, '[)')`,
-      )
-    }
+        )
+      }
 
-    const rows = await this.db
-      .select({
-        booking: bookings,
-        guestName: guests.name,
-        roomNumber: rooms.number,
-        roomTypeCode: roomTypes.code,
-        channelCode: channels.code,
-      })
-      .from(bookings)
-      .innerJoin(guests, eq(guests.id, bookings.guestId))
-      .leftJoin(rooms, eq(rooms.id, bookings.roomId))
-      .innerJoin(roomTypes, eq(roomTypes.id, bookings.roomTypeId))
-      .innerJoin(channels, eq(channels.id, bookings.channelId))
-      .where(where.length ? and(...where) : undefined)
-      .orderBy(desc(bookings.checkIn))
-      .limit(500)
+      const rows = await tx
+        .select({
+          booking: bookings,
+          guestName: guests.name,
+          roomNumber: rooms.number,
+          roomTypeCode: roomTypes.code,
+          channelCode: channels.code,
+        })
+        .from(bookings)
+        .innerJoin(guests, eq(guests.id, bookings.guestId))
+        .leftJoin(rooms, eq(rooms.id, bookings.roomId))
+        .innerJoin(roomTypes, eq(roomTypes.id, bookings.roomTypeId))
+        .innerJoin(channels, eq(channels.id, bookings.channelId))
+        .where(and(...where))
+        .orderBy(desc(bookings.checkIn))
+        .limit(500)
 
-    return rows.map((r) => ({
-      ...r.booking,
-      guestName: r.guestName,
-      roomNumber: r.roomNumber,
-      roomTypeCode: r.roomTypeCode,
-      channelCode: r.channelCode,
-    }))
+      return rows.map((r) => ({
+        ...r.booking,
+        guestName: r.guestName,
+        roomNumber: r.roomNumber,
+        roomTypeCode: r.roomTypeCode,
+        channelCode: r.channelCode,
+      }))
+    })
   }
 
   async getById(id: string, db: Database = this.db) {

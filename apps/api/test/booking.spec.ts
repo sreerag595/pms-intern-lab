@@ -150,4 +150,27 @@ describe.skipIf(!online)("one-room inventory", () => {
     for (const r of batch.filter((r) => r.statusCode === 409)) expect(r.json()).toEqual({ error: "sold_out" })
     expect(await q`select id from guests where email=${"ota" + guest.email}`).toHaveLength(1)
   })
+
+  it("serializes maintenance against new arrivals", async () => {
+    const results = await Promise.all([block(75), book(75, 76)])
+    expect(results.map((r) => r.statusCode).sort()).toEqual([201, 409])
+  })
+  it("allows a live hold to confirm and only cancels once", async () => {
+    const id = (await book(80, 81, { hold: true })).json().id
+    expect((await action(id, "confirm")).json().status).toBe("confirmed")
+    const cancellations = await Promise.all([action(id, "cancel"), action(id, "cancel")])
+    expect(cancellations.map((r) => r.statusCode).sort()).toEqual([200, 409])
+  })
+  it("accepts the limits and rejects impossible dates", async () => {
+    expect((await book(365, 395)).statusCode).toBe(201)
+    expect((await book(90, 91, { checkIn: "2027-02-29" })).statusCode).toBe(422)
+    const id = (await book(90, 91)).json().id
+    expect((await action(id, "no-show")).json().status).toBe("no_show")
+  })
+  it("moves an active channel booking and releases the old dates", async () => {
+    expect((await hook("m1", "move", "created", 95)).json().status).toBe("applied")
+    expect((await hook("m2", "move", "modified", 96)).json().status).toBe("applied")
+    expect((await book(95, 96)).statusCode).toBe(201)
+    expect((await book(96, 97)).statusCode).toBe(409)
+  })
 })
